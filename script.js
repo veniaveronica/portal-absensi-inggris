@@ -6,7 +6,7 @@ const CONFIG = {
   SCHOOL: "Teacher Portal",
   // Standard School Classes
   CLASSES: ["XA", "XB", "XC", "XD", "XIA", "XIB", "XIC", "XIIA", "XIIB", "XIIC"],
-  // 8 School Learning Apps & Web Modules
+  // 10 School Learning Apps & Web Modules
   APPS: [
     {
       name: "1. Narrative Text",
@@ -60,6 +60,42 @@ const CONFIG = {
       shareUrl: "https://hortatory.netlify.app",
       icon: "bi-megaphone-fill",
       tag: "Module 6",
+      featured: true
+    },
+    {
+      name: "7. Report Text",
+      desc: "Interactive English Learning Media — Report Text general classification & factual descriptions.",
+      url: "https://reportlearn.netlify.app",
+      shareUrl: "https://reportlearn.netlify.app",
+      icon: "bi-file-earmark-text-fill",
+      tag: "Module 7",
+      featured: true
+    },
+    {
+      name: "8. Exposition Text",
+      desc: "Interactive English Learning Media — Exposition Text thesis, arguments & reiteration.",
+      url: "https://expositiontextlearn.netlify.app",
+      shareUrl: "https://expositiontextlearn.netlify.app",
+      icon: "bi-lightbulb-fill",
+      tag: "Module 8",
+      featured: true
+    },
+    {
+      name: "9. Discussion Text",
+      desc: "Interactive English Learning Media — Discussion Text pros, cons & balanced viewpoints.",
+      url: "https://discusslearn.netlify.app",
+      shareUrl: "https://discusslearn.netlify.app",
+      icon: "bi-people-fill",
+      tag: "Module 9",
+      featured: true
+    },
+    {
+      name: "10. Listening & Dictation",
+      desc: "Interactive English Listening & Writing — Short story videos & native audio conversations.",
+      url: "https://listening-dictation-learn.netlify.app",
+      shareUrl: "https://listening-dictation-learn.netlify.app",
+      icon: "bi-headphones",
+      tag: "Module 10",
       featured: true
     }
   ]
@@ -195,6 +231,27 @@ function demo(action, d) {
         }
       }
       return out;
+    }
+    case "submitListening": {
+      const scores = ls.get("listening_scores", []);
+      scores.unshift({
+        id: Date.now(),
+        student_name: d.student_name,
+        student_class: d.student_class,
+        student_nis: d.student_nis || "",
+        topic_title: d.topic_title || "",
+        lesson_title: d.lesson_title,
+        score: Number(d.score) || 0,
+        correct_count: Number(d.correct_count) || 0,
+        total_count: Number(d.total_count) || 0,
+        submitted_at: d.submitted_at || new Date().toISOString()
+      });
+      ls.set("listening_scores", scores.slice(0, 200));
+      return { ok: 1 };
+    }
+    case "listeningScores": {
+      const scores = ls.get("listening_scores", []);
+      return d.class ? scores.filter(s => s.student_class === d.class) : scores;
     }
   }
 }
@@ -362,7 +419,8 @@ const MAIN_PAGES = [
   { key: "home", label: "Dashboard", icon: "bi-grid-1x2-fill" },
   { key: "absensi", label: "Daily Attendance", icon: "bi-check2-circle" },
   { key: "rekap", label: "Attendance Recap", icon: "bi-calendar3-range-fill" },
-  { key: "siswa", label: "Students", icon: "bi-people-fill" }
+  { key: "siswa", label: "Students", icon: "bi-people-fill" },
+  { key: "listening", label: "Listening Scores", icon: "bi-headphones" }
 ];
 
 function buildNav() {
@@ -421,7 +479,8 @@ function go(p) {
     home: viewHome,
     absensi: viewAbsensi,
     rekap: viewRekap,
-    siswa: viewSiswa
+    siswa: viewSiswa,
+    listening: viewListeningScores
   };
 
   if (routes[p]) routes[p]();
@@ -1439,4 +1498,117 @@ function viewApp(idx) {
       prompt("Copy this link:", fullUrl);
     }
   };
+}
+
+/* ===========================================================
+   PAGE 6: LISTENING SCORES & SUBMISSIONS
+   =========================================================== */
+window.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "LISTENING_SCORE" && e.data.payload) {
+    const p = e.data.payload;
+    if (!CONFIG.API_URL || window.location.protocol === "file:") {
+      const scores = ls.get("listening_scores", []);
+      scores.unshift({ id: Date.now(), ...p });
+      ls.set("listening_scores", scores.slice(0, 200));
+    }
+    toast(`Listening score received: ${p.student_name} (${p.score}%)`, "bi-headphones");
+  }
+});
+
+async function viewListeningScores() {
+  setTopbar("Listening Scores", "Monitor student listening & dictation task submissions");
+  $("#main").onclick = null;
+
+  const classes = getAllClasses();
+  $("#main").innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title"><i class="bi bi-headphones" style="color:var(--color-primary)"></i> Student Listening Submissions</h3>
+          <p class="card-subtitle">Scores submitted automatically when students complete a listening lesson</p>
+        </div>
+        <div class="toolbar-actions" style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+          <select id="listeningClassFilter" class="form-select" style="width:auto;min-width:140px;">
+            <option value="">All Classes</option>
+            ${classes.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+          </select>
+          <button class="btn btn-outline btn-sm" id="btnRefreshListening">
+            <i class="bi bi-arrow-clockwise"></i> Refresh
+          </button>
+        </div>
+      </div>
+      <div id="listeningScoresBody" style="padding:1rem 0;">
+        <p style="color:var(--color-text-muted);text-align:center;">Loading listening scores...</p>
+      </div>
+    </div>
+  `;
+
+  async function loadListeningScores() {
+    const cls = $("#listeningClassFilter")?.value || "";
+    const body = $("#listeningScoresBody");
+    try {
+      let rows = [];
+      try {
+        rows = await api("listeningScores", { class: cls });
+      } catch (err) {
+        // Fallback to local demo storage when running via file://
+        const localRows = ls.get("listening_scores", []);
+        rows = cls ? localRows.filter(r => r.student_class === cls) : localRows;
+      }
+
+      if (!rows || !rows.length) {
+        body.innerHTML = `
+          <div style="text-align:center;padding:2.5rem 1rem;color:var(--color-text-muted);">
+            <i class="bi bi-headphones" style="font-size:2.2rem;opacity:0.4;"></i>
+            <p style="margin-top:0.6rem;">No listening submissions yet. Students will appear here after completing a lesson.</p>
+          </div>`;
+        return;
+      }
+
+      body.innerHTML = `
+        <div class="table-wrap" style="overflow-x:auto;">
+          <table class="data-table" style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr style="text-align:left;border-bottom:1px solid var(--color-border,#e2e8f0);">
+                <th style="padding:0.7rem;">Student</th>
+                <th style="padding:0.7rem;">Class</th>
+                <th style="padding:0.7rem;">Topic &amp; Lesson</th>
+                <th style="padding:0.7rem;">Score</th>
+                <th style="padding:0.7rem;">Submitted</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => {
+                const badgeColor = r.score >= 80 ? "#10b981" : r.score >= 60 ? "#f59e0b" : "#ef4444";
+                const dt = r.submitted_at ? new Date(r.submitted_at).toLocaleString() : "-";
+                return `
+                  <tr style="border-bottom:1px solid var(--color-border,#f1f5f9);">
+                    <td style="padding:0.7rem;">
+                      <strong>${esc(r.student_name)}</strong>
+                      ${r.student_nis ? `<div style="font-size:0.76rem;color:var(--color-text-muted);">NIS: ${esc(r.student_nis)}</div>` : ""}
+                    </td>
+                    <td style="padding:0.7rem;">${esc(r.student_class)}</td>
+                    <td style="padding:0.7rem;">
+                      <strong>${esc(r.lesson_title)}</strong>
+                      <div style="font-size:0.76rem;color:var(--color-text-muted);">${esc(r.topic_title || "")}</div>
+                    </td>
+                    <td style="padding:0.7rem;">
+                      <span style="display:inline-block;padding:0.2rem 0.65rem;border-radius:999px;font-weight:700;font-size:0.82rem;color:#fff;background:${badgeColor};">
+                        ${esc(r.score)}% (${esc(r.correct_count)}/${esc(r.total_count)})
+                      </span>
+                    </td>
+                    <td style="padding:0.7rem;font-size:0.82rem;color:var(--color-text-muted);">${esc(dt)}</td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>`;
+    } catch (e) {
+      body.innerHTML = `<p style="color:var(--color-danger);text-align:center;">Failed to load scores: ${esc(e.message)}</p>`;
+    }
+  }
+
+  $("#listeningClassFilter").onchange = loadListeningScores;
+  $("#btnRefreshListening").onclick = loadListeningScores;
+  await loadListeningScores();
 }
